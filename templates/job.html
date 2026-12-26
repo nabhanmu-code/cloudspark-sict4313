@@ -1,0 +1,330 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, num, rows_table %}
+{% block title %}{{ job.id }}{% endblock %}
+{% block content %}
+
+{% set result = job.metrics or {} %}
+{% set m = result.metrics or {} %}
+{% set preview = result.preview or {} %}
+{% set timings = result.timings or {} %}
+
+<p class="small"><a href="{{ url_for('jobs_list') }}">&larr; All jobs</a></p>
+<h1>{{ job_types.get(job.job_type, job.job_type) }}</h1>
+<p class="lead">
+  <code>{{ job.id }}</code> &middot; {{ badge(job.state) }}
+  {% if dataset %}&middot; dataset <a href="{{ url_for('dataset_detail', dataset_id=dataset.id) }}">{{ dataset.name }}</a>{% endif %}
+</p>
+
+<div class="grid cols-4">
+  <div class="stat">
+    <div class="label">State</div>
+    <div class="value" style="font-size:18px;">{{ job.state }}</div>
+    <div class="hint">{{ job.duration_s and ('%.1fs total'|format(job.duration_s)) or 'waiting for a free slot' }}</div>
+  </div>
+  <div class="stat">
+    <div class="label">Spark compute</div>
+    <div class="value">{{ '%.1fs'|format(result.wall_seconds) if result.wall_seconds else '-' }}</div>
+    <div class="hint">{{ result.spark_master or '-' }}</div>
+  </div>
+  <div class="stat">
+    <div class="label">Submitted</div>
+    <div class="value" style="font-size:15px;">{{ job.submitted_at }}</div>
+    <div class="hint">started {{ job.started_at or '-' }}</div>
+  </div>
+  <div class="stat">
+    <div class="label">Spark application</div>
+    <div class="value" style="font-size:15px;">{{ job.app_id or '-' }}</div>
+    <div class="hint">finished {{ job.finished_at or '-' }}</div>
+  </div>
+</div>
+
+{% if job.state == 'failed' %}
+<div class="card mt">
+  <h2 class="mb0" style="color:var(--red)">Failure</h2>
+  <pre class="log">{{ job.error or 'no error message recorded' }}</pre>
+</div>
+{% endif %}
+
+{% if timings %}
+<div class="card">
+  <h2 class="mb0">Stage timings</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Stage</th><th class="num">Seconds</th></tr></thead>
+      <tbody>
+      {% for stage, seconds in timings.items() %}
+        <tr><td>{{ stage|replace('_', ' ') }}</td><td class="num">{{ seconds }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{# ---------------------------------------------------------------- results #}
+{% if job.job_type == 'profile' and m.rows %}
+<div class="card">
+  <h2 class="mb0">Profile result</h2>
+  <div class="grid cols-4 mt">
+    <div class="stat"><div class="label">Rows</div><div class="value">{{ num(m.rows) }}</div></div>
+    <div class="stat"><div class="label">Columns</div><div class="value">{{ num(m.columns) }}</div></div>
+    <div class="stat"><div class="label">Duplicate rows</div><div class="value">{{ num(m.duplicate_rows) }}</div></div>
+    <div class="stat"><div class="label">Size</div><div class="value">{{ m.size_human }}</div></div>
+  </div>
+  <div class="table-wrap mt">
+    <table>
+      <thead><tr><th>Column</th><th>Type</th><th class="num">Nulls</th><th class="num">Null %</th><th class="num">Distinct</th><th class="num">Min</th><th class="num">Max</th><th class="num">Mean</th><th class="num">Median</th></tr></thead>
+      <tbody>
+      {% for column in m.column_names %}
+        {% set stats = m.numeric_stats.get(column) if m.numeric_stats else None %}
+        <tr>
+          <td>{{ column }}</td>
+          <td class="small muted">{{ m.dtypes[column] }}</td>
+          <td class="num">{{ num(m.null_counts[column]) }}</td>
+          <td class="num">{{ '%.1f'|format(m.null_ratios[column] * 100) }}%</td>
+          <td class="num">{{ num(m.distinct_counts[column]) }}</td>
+          <td class="num">{{ num(stats.min) if stats else '-' }}</td>
+          <td class="num">{{ num(stats.max) if stats else '-' }}</td>
+          <td class="num">{{ num(stats['mean']) if stats else '-' }}</td>
+          <td class="num">{{ num(stats['median']) if stats else '-' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% if job.job_type == 'prep' and m.rows_out %}
+<div class="card">
+  <h2 class="mb0">Preparation summary</h2>
+  <div class="grid cols-4 mt">
+    <div class="stat"><div class="label">Rows in</div><div class="value">{{ num(m.rows_in) }}</div></div>
+    <div class="stat"><div class="label">Rows out</div><div class="value">{{ num(m.rows_out) }}</div></div>
+    <div class="stat"><div class="label">Rows removed</div><div class="value">{{ num(m.rows_in - m.rows_out) }}</div></div>
+    <div class="stat"><div class="label">Customers</div><div class="value">{{ num(m.customers) }}</div></div>
+  </div>
+  <div class="table-wrap mt">
+    <table>
+      <thead><tr><th>Step</th><th>Operation</th><th class="num">Before</th><th class="num">After</th><th class="num">Removed</th><th class="num">Seconds</th></tr></thead>
+      <tbody>
+      {% for step in m.steps %}
+        <tr>
+          <td>{{ loop.index }}</td>
+          <td>{{ step.label }} <span class="muted small">({{ step.operation }})</span></td>
+          <td class="num">{{ num(step.rows_before) }}</td>
+          <td class="num">{{ num(step.rows_after) }}</td>
+          <td class="num">{{ num(step.rows_removed) }}</td>
+          <td class="num">{{ step.seconds }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if m.revenue %}
+  <p class="small muted mt">
+    Prepared data: {{ num(m.orders) }} orders, revenue {{ num(m.revenue) }}, average line value {{ num(m.avg_line_value) }}
+    {% if m.time_span %}&middot; {{ m.time_span.first }} &rarr; {{ m.time_span.last }}{% endif %}
+  </p>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if job.job_type == 'supervised' and m.auc_roc %}
+<div class="card">
+  <h2 class="mb0">Model quality</h2>
+  <p class="small muted">{{ m.algorithm }} &middot; target: {{ m.target }} &middot; {{ num(m.train_rows) }} train / {{ num(m.test_rows) }} test rows &middot; positive rate {{ '%.2f'|format(m.positive_rate * 100) }}%</p>
+  <div class="grid cols-4">
+    <div class="stat"><div class="label">AUC (ROC)</div><div class="value">{{ m.auc_roc }}</div><div class="hint">ranking quality</div></div>
+    <div class="stat"><div class="label">Accuracy</div><div class="value">{{ m.accuracy }}</div><div class="hint">all predictions</div></div>
+    <div class="stat"><div class="label">Precision</div><div class="value">{{ m.precision }}</div><div class="hint">cancellation class</div></div>
+    <div class="stat"><div class="label">Recall</div><div class="value">{{ m.recall }}</div><div class="hint">cancellation class</div></div>
+  </div>
+  <div class="grid cols-2 mt">
+    <div>
+      <h3>Confusion matrix</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Actual</th><th>Predicted</th><th class="num">Rows</th></tr></thead>
+          <tbody>
+          {% for row in m.confusion_matrix %}
+            <tr><td>{{ row.label }}</td><td>{{ row.prediction }}</td><td class="num">{{ num(row.count) }}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div>
+      <h3>Most influential features</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Feature</th><th class="num">Coefficient</th></tr></thead>
+          <tbody>
+          {% for row in m.coefficients %}
+            <tr><td>{{ row.feature }}</td><td class="num">{{ row.coefficient }}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% if job.job_type == 'kmeans' and m.clusters %}
+<div class="card">
+  <h2 class="mb0">Customer segments</h2>
+  <p class="small muted">{{ m.algorithm }} &middot; k={{ m.k }} &middot; {{ num(m.customers) }} customers &middot; silhouette {{ m.silhouette }}</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Cluster</th><th class="num">Customers</th><th class="num">Share</th><th class="num">Avg recency (days)</th><th class="num">Avg orders</th><th class="num">Avg monetary</th><th class="num">Total monetary</th><th style="width:160px;">Share</th></tr></thead>
+      <tbody>
+      {% for cluster in m.clusters %}
+        <tr>
+          <td>{{ cluster.cluster }}</td>
+          <td class="num">{{ num(cluster.customers) }}</td>
+          <td class="num">{{ '%.1f'|format(cluster.share * 100) }}%</td>
+          <td class="num">{{ num(cluster.avg_recency_days) }}</td>
+          <td class="num">{{ num(cluster.avg_orders) }}</td>
+          <td class="num">{{ num(cluster.avg_monetary) }}</td>
+          <td class="num">{{ num(cluster.total_monetary) }}</td>
+          <td><div class="bar"><span style="width: {{ (cluster.share * 100)|round(1) }}%"></span></div></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% if job.job_type == 'fpgrowth' and m.rules is defined %}
+<div class="card">
+  <h2 class="mb0">Association rules</h2>
+  <p class="small muted">{{ m.algorithm }} &middot; {{ num(m.baskets) }} baskets &middot; {{ num(m.distinct_products) }} products &middot; {{ num(m.frequent_itemsets) }} frequent itemsets &middot; {{ num(m.rules) }} rules &middot; min support {{ m.min_support }}, min confidence {{ m.min_confidence }}</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>If a basket contains</th><th>then it also contains</th><th class="num">Support</th><th class="num">Confidence</th><th class="num">Lift</th></tr></thead>
+      <tbody>
+      {% for rule in m.top_rules %}
+        <tr>
+          <td class="small">{{ rule.antecedent_names|join('<br>'|safe) }}</td>
+          <td class="small">{{ rule.consequent_names|join('<br>'|safe) }}</td>
+          <td class="num">{{ rule.support }}</td>
+          <td class="num">{{ rule.confidence }}</td>
+          <td class="num">{{ rule.lift }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <h3>Most frequent products</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Code</th><th>Product</th><th class="num">Invoices</th><th class="num">Support</th></tr></thead>
+      <tbody>
+      {% for product in m.top_products %}
+        <tr><td>{{ product.stock_code }}</td><td>{{ product.description }}</td><td class="num">{{ num(product.invoices) }}</td><td class="num">{{ product.support }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% if job.job_type == 'timeagg' and m.monthly_series %}
+<div class="card">
+  <h2 class="mb0">Revenue by month</h2>
+  <p class="small muted">{{ m.algorithm }} &middot; {{ num(m.total_orders) }} orders &middot; revenue {{ num(m.total_revenue) }}{% if m.peak_day %} &middot; peak day {{ m.peak_day.date }} ({{ num(m.peak_day.revenue) }}){% endif %}{% if m.peak_hour %} &middot; peak hour {{ m.peak_hour.hour }}:00{% endif %}</p>
+  {% set max_month = (m.monthly_series|map(attribute='revenue')|max) or 1 %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Month</th><th class="num">Revenue</th><th class="num">Orders</th><th style="width:45%;">Trend</th></tr></thead>
+      <tbody>
+      {% for month in m.monthly_series %}
+        <tr>
+          <td>{{ month.month }}</td>
+          <td class="num">{{ num(month.revenue) }}</td>
+          <td class="num">{{ num(month.orders) }}</td>
+          <td><div class="bar"><span style="width: {{ ((month.revenue / max_month) * 100)|round(1) }}%"></span></div></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Revenue by hour of day</h3>
+  {% set max_hour = (m.hourly_series|map(attribute='revenue')|max) or 1 %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th class="num">Hour</th>{% for hour in m.hourly_series %}<th class="num">{{ hour.hour }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        <tr><td class="num">Revenue</td>{% for hour in m.hourly_series %}<td class="num small">{{ (hour.revenue / 1000)|round(1) }}k</td>{% endfor %}</tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Top countries by revenue</h3>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Country</th><th class="num">Revenue</th><th class="num">Orders</th></tr></thead>
+      <tbody>
+      {% for country in m.top_countries %}
+        <tr><td>{{ country.country }}</td><td class="num">{{ num(country.revenue) }}</td><td class="num">{{ num(country.orders) }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+{% if preview.rows %}
+<div class="card">
+  <h2 class="mb0">Result sample</h2>
+  {{ rows_table(preview.rows, preview.columns) }}
+</div>
+{% endif %}
+
+{% if result.outputs %}
+<div class="card">
+  <h2 class="mb0">Outputs in cloud storage</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Output</th><th>Location</th><th></th></tr></thead>
+      <tbody>
+      {% for name, key in result.outputs.items() %}
+        <tr>
+          <td>{{ name }}</td>
+          <td><code class="small">{{ key }}</code></td>
+          <td class="right"><a class="small" href="{{ url_for('download', key=key) }}">download</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2 class="mb0">Job log</h2>
+  <p class="small muted">Parameters and state changes.</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Parameter</th><th>Value</th></tr></thead>
+      <tbody>
+      {% for key, value in job.params.items() %}
+        <tr><td>{{ key }}</td><td class="small">{{ value }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <h3>Timeline</h3>
+  <ul class="timeline">
+    {% for event in events %}
+      <li><div>{{ event.state }}{% if event.message %} &middot; {{ event.message }}{% endif %}</div><div class="ts">{{ event.ts }}</div></li>
+    {% endfor %}
+  </ul>
+  <h3>Spark output</h3>
+  <pre class="log">{{ log_tail or 'No log output yet.' }}</pre>
+</div>
+
+{% endblock %}

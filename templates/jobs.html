@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, num %}
+{% block title %}Jobs{% endblock %}
+{% block content %}
+
+<h1>Jobs</h1>
+<p class="lead">Every submission is tracked from queued to completed or failed, with its Spark application id, timings and log.</p>
+
+<div class="grid cols-4">
+  <div class="stat"><div class="label">Queued</div><div class="value">{{ counts.queued }}</div></div>
+  <div class="stat"><div class="label">Running</div><div class="value">{{ counts.running }}</div></div>
+  <div class="stat"><div class="label">Completed</div><div class="value">{{ counts.completed }}</div></div>
+  <div class="stat"><div class="label">Failed</div><div class="value">{{ counts.failed }}</div></div>
+</div>
+
+<div class="card mt">
+  {% if jobs %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Job</th><th>Type</th><th>Dataset</th><th>State</th><th class="num">Duration</th><th>Submitted</th><th>Spark app</th></tr>
+      </thead>
+      <tbody>
+      {% for job in jobs %}
+        <tr>
+          <td><a href="{{ url_for('job_detail', job_id=job.id) }}"><code>{{ job.id }}</code></a></td>
+          <td>{{ job.job_type }}</td>
+          <td class="small muted">{{ job.dataset_id }}</td>
+          <td>{{ badge(job.state) }}</td>
+          <td class="num">{{ '%.1fs'|format(job.duration_s) if job.duration_s else '-' }}</td>
+          <td class="small muted">{{ job.submitted_at }}</td>
+          <td class="small muted">{{ job.app_id or '-' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <p class="muted small">No jobs yet.</p>
+  {% endif %}
+</div>
+
+{% endblock %}

@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, num, human_bytes, rows_table %}
+{% block title %}{{ dataset.name }}{% endblock %}
+{% block content %}
+
+<p class="small"><a href="{{ url_for('index') }}">&larr; Overview</a></p>
+<h1>{{ dataset.name }}</h1>
+<p class="lead">
+  <span class="badge {{ dataset.stage }}">{{ dataset.stage }}</span>
+  &middot; {{ dataset.fmt }} &middot; {{ human_bytes(dataset.size_bytes) }}
+  &middot; <code>{{ dataset.storage_key }}</code>
+</p>
+
+{% if profile and profile.metrics %}
+{% set m = profile.metrics %}
+<div class="grid cols-4">
+  <div class="stat"><div class="label">Rows</div><div class="value">{{ num(m.rows) }}</div><div class="hint">lines in the dataset</div></div>
+  <div class="stat"><div class="label">Columns</div><div class="value">{{ num(m.columns) }}</div><div class="hint">{{ m.column_names|join(', ') if m.column_names|length < 6 else m.column_names[:6]|join(', ') ~ '...' }}</div></div>
+  <div class="stat"><div class="label">Duplicate rows</div><div class="value">{{ num(m.duplicate_rows) }}</div><div class="hint">{{ '%.2f'|format((m.duplicate_rows / m.rows * 100) if m.rows else 0) }}% of rows</div></div>
+  <div class="stat"><div class="label">Size</div><div class="value">{{ m.size_human or human_bytes(m.size_bytes) }}</div><div class="hint">in object storage</div></div>
+</div>
+
+{% if m.time_span %}
+<p class="small muted mt">Time span: {{ m.time_span.first }} &rarr; {{ m.time_span.last }}</p>
+{% endif %}
+
+<div class="card mt">
+  <h2 class="mb0">Column profile</h2>
+  <p class="small muted">Null count and ratio, distinct values, and min / max / mean / median for numeric columns.</p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Column</th><th>Type</th><th class="num">Nulls</th><th class="num">Null %</th>
+          <th class="num">Distinct</th><th class="num">Min</th><th class="num">Max</th>
+          <th class="num">Mean</th><th class="num">Median</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for column in m.column_names %}
+        {% set stats = m.numeric_stats.get(column) if m.numeric_stats else None %}
+        <tr>
+          <td>{{ column }}</td>
+          <td class="small muted">{{ m.dtypes[column] }}</td>
+          <td class="num">{{ num(m.null_counts[column]) }}</td>
+          <td class="num">{{ '%.1f'|format(m.null_ratios[column] * 100) }}%</td>
+          <td class="num">{{ num(m.distinct_counts[column]) }}</td>
+          <td class="num">{{ num(stats.min) if stats else '-' }}</td>
+          <td class="num">{{ num(stats.max) if stats else '-' }}</td>
+          <td class="num">{{ num(stats['mean']) if stats else '-' }}</td>
+          <td class="num">{{ num(stats['median']) if stats else '-' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if profile.preview and profile.preview.rows %}
+<div class="card">
+  <h2 class="mb0">Sample rows</h2>
+  {{ rows_table(profile.preview.rows) }}
+</div>
+{% endif %}
+{% else %}
+<div class="card"><p class="muted small">Profiling has not completed for this dataset yet.</p></div>
+{% endif %}
+
+<div class="card">
+  <h2 class="mb0">Prepare the data</h2>
+  <p class="small muted">Operations run in the order selected. Each step records how many rows it removed, and the prepared dataset is written to cloud storage.</p>
+  <form method="post" action="{{ url_for('run_prep', dataset_id=dataset.id) }}">
+    {% for key, label in prep_ops.items() %}
+      <label class="checkline">
+        <input type="checkbox" name="operations" value="{{ key }}" {{ 'checked' if key in default_ops }}>
+        {{ label }} <span class="muted small">({{ key }})</span>
+      </label>
+    {% endfor %}
+    <button type="submit" class="mt">Run preparation</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2 class="mb0">Run an analytics job</h2>
+  <p class="small muted">Each job runs on the Spark cluster and writes its results to cloud storage.</p>
+  <div class="grid cols-2">
+    <div class="card tight">
+      <h3>Supervised &middot; cancellation classifier</h3>
+      <p class="small muted">Logistic regression predicting cancelled order lines.</p>
+      <form method="post" action="{{ url_for('run_analytics', dataset_id=dataset.id) }}">
+        <input type="hidden" name="job_type" value="supervised">
+        <label for="max_iter">Max iterations</label>
+        <input type="number" id="max_iter" name="max_iter" value="40" min="5" max="200">
+        <button type="submit" class="mt small">Run</button>
+      </form>
+    </div>
+    <div class="card tight">
+      <h3>Unsupervised &middot; K-Means segmentation</h3>
+      <p class="small muted">RFM clustering of customers.</p>
+      <form method="post" action="{{ url_for('run_analytics', dataset_id=dataset.id) }}">
+        <input type="hidden" name="job_type" value="kmeans">
+        <label for="k">Clusters (k)</label>
+        <input type="number" id="k" name="k" value="4" min="2" max="10">
+        <button type="submit" class="mt small">Run</button>
+      </form>
+    </div>
+    <div class="card tight">
+      <h3>Frequent itemsets &middot; FP-Growth</h3>
+      <p class="small muted">Products bought together.</p>
+      <form method="post" action="{{ url_for('run_analytics', dataset_id=dataset.id) }}">
+        <input type="hidden" name="job_type" value="fpgrowth">
+        <div class="row">
+          <div>
+            <label for="min_support">Min support</label>
+            <input type="number" id="min_support" name="min_support" value="0.01" step="0.001" min="0.001" max="0.5">
+          </div>
+          <div>
+            <label for="min_confidence">Min confidence</label>
+            <input type="number" id="min_confidence" name="min_confidence" value="0.3" step="0.05" min="0.05" max="1">
+          </div>
+        </div>
+        <button type="submit" class="mt small">Run</button>
+      </form>
+    </div>
+    <div class="card tight">
+      <h3>Time aggregation</h3>
+      <p class="small muted">Revenue, orders and seasonality by day, hour, weekday and month.</p>
+      <form method="post" action="{{ url_for('run_analytics', dataset_id=dataset.id) }}">
+        <input type="hidden" name="job_type" value="timeagg">
+        <label for="top_countries">Top countries</label>
+        <input type="number" id="top_countries" name="top_countries" value="10" min="3" max="25">
+        <button type="submit" class="mt small">Run</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h2 class="mb0">Jobs on this dataset</h2>
+  {% if jobs %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Job</th><th>Type</th><th>State</th><th class="num">Duration</th><th>Submitted</th><th></th></tr></thead>
+      <tbody>
+      {% for job in jobs %}
+        <tr>
+          <td><code>{{ job.id }}</code></td>
+          <td>{{ job.job_type }}</td>
+          <td>{{ badge(job.state) }}</td>
+          <td class="num">{{ '%.1fs'|format(job.duration_s) if job.duration_s else '-' }}</td>
+          <td class="small muted">{{ job.submitted_at }}</td>
+          <td class="right"><a class="small" href="{{ url_for('job_detail', job_id=job.id) }}">details</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <p class="muted small">No jobs on this dataset yet.</p>
+  {% endif %}
+</div>
+
+{% endblock %}

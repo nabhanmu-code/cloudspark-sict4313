@@ -1,0 +1,92 @@
+{% macro badge(state) -%}
+<span class="badge {{ state }}">{{ state }}</span>
+{%- endmacro %}
+
+{% macro num(value) -%}
+{%- if value is none -%}
+  <span class="muted">-</span>
+{%- elif value is number -%}
+  {%- if value is float -%}{{ '{:,.4f}'.format(value).rstrip('0').rstrip('.') if value < 1000 else '{:,.2f}'.format(value) }}{%- else -%}{{ '{:,}'.format(value) }}{%- endif -%}
+{%- else -%}
+  {{ value }}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro human_bytes(size) -%}
+{%- if not size -%}0 B
+{%- else -%}
+  {%- set units = ['B', 'KB', 'MB', 'GB', 'TB'] -%}
+  {%- set ns = namespace(value=size|float, unit=0) -%}
+  {%- for i in range(5) -%}
+    {%- if ns.value >= 1024 and i < 4 -%}
+      {%- set ns.value = ns.value / 1024 -%}
+      {%- set ns.unit = i + 1 -%}
+    {%- endif -%}
+  {%- endfor -%}
+  {{ '%.1f %s'|format(ns.value, units[ns.unit]) }}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro kv_table(data, key_label='Field', value_label='Value') -%}
+<table>
+  <thead><tr><th>{{ key_label }}</th><th>{{ value_label }}</th></tr></thead>
+  <tbody>
+  {% for key, value in data.items() %}
+    <tr>
+      <td>{{ key }}</td>
+      <td>
+        {% if value is mapping %}
+          {{ kv_table(value) }}
+        {% elif value is sequence and value is not string %}
+          {% if value and value[0] is mapping %}
+            {{ rows_table(value) }}
+          {% else %}
+            {{ value|join(', ') }}
+          {% endif %}
+        {% else %}
+          {{ num(value) }}
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{%- endmacro %}
+
+{% macro rows_table(rows, columns=None, numeric=[]) -%}
+{% if rows %}
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr>
+    {% for column in (columns or rows[0].keys()) %}
+      <th class="{{ 'num' if column in numeric }}">{{ column|replace('_', ' ') }}</th>
+    {% endfor %}
+    </tr>
+  </thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+    {% for column in (columns or rows[0].keys()) %}
+      {% set value = row[column] if column in row else '' %}
+      <td class="{{ 'num' if column in numeric }}">
+        {% if value is sequence and value is not string %}
+          {{ value|join(' + ') }}
+        {% else %}
+          {{ num(value) }}
+        {% endif %}
+      </td>
+    {% endfor %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="muted small">No rows.</p>
+{% endif %}
+{%- endmacro %}
+
+{% macro state_pill(state) -%}
+<span class="badge {{ state }}">{{ state }}</span>
+{%- endmacro %}

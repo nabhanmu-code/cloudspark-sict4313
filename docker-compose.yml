@@ -1,0 +1,81 @@
+# A complete cloud deployment on one VM:
+#   - MinIO       : S3-compatible object storage (datasets and job outputs)
+#   - Spark master + N workers : a real standalone Spark cluster
+#   - app         : the Flask web application, submitting jobs to the cluster
+#
+# Scale the cluster with:  SPARK_WORKERS=4 docker compose up -d
+services:
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-cloudspark}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-cloudspark-secret}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 ${MINIO_ROOT_USER:-cloudspark} ${MINIO_ROOT_PASSWORD:-cloudspark-secret} &&
+      mc mb --ignore-existing local/${S3_BUCKET:-cloudspark} &&
+      echo bucket ready"
+
+  spark-master:
+    image: bitnami/spark:3.5
+    environment:
+      SPARK_MODE: master
+    ports:
+      - "7077:7077"
+      - "8080:8080"
+
+  spark-worker:
+    image: bitnami/spark:3.5
+    environment:
+      SPARK_MODE: worker
+      SPARK_MASTER_URL: spark://spark-master:7077
+      SPARK_WORKER_MEMORY: ${SPARK_WORKER_MEMORY:-1G}
+      SPARK_WORKER_CORES: 1
+    depends_on:
+      - spark-master
+    deploy:
+      replicas: ${SPARK_WORKERS:-2}
+
+  app:
+    build: .
+    depends_on:
+      - spark-master
+      - minio
+    environment:
+      STORAGE_BACKEND: s3
+      S3_BUCKET: ${S3_BUCKET:-cloudspark}
+      S3_PREFIX: cloudspark
+      S3_ENDPOINT_URL: http://minio:9000
+      S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-cloudspark}
+      S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-cloudspark-secret}
+      S3_PATH_STYLE: "true"
+      SPARK_MASTER: spark://spark-master:7077
+      SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-1g}
+      SPARK_EXECUTOR_MEMORY: ${SPARK_EXECUTOR_MEMORY:-1g}
+      SPARK_S3A_PACKAGES: org.apache.hadoop:hadoop-aws:3.3.4,com.amazonaws:aws-java-sdk-bundle:1.12.262
+      MAX_CONCURRENT_JOBS: "1"
+    ports:
+      - "8000:8000"
+    volumes:
+      - app-data:/app/data
+
+volumes:
+  minio-data:
+  app-data:

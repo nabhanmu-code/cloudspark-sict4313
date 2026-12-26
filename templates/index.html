@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, num, human_bytes %}
+{% block title %}Overview{% endblock %}
+{% block content %}
+
+<h1>Cloud-based parallel data processing service</h1>
+<p class="lead">
+  Upload a dataset to cloud object storage, profile and prepare it, then run distributed Spark
+  analytics on the cluster. Every job is tracked from submission to result.
+</p>
+
+<div>
+  <span class="chip"><b>Storage</b> {{ storage_backend }}</span>
+  <span class="chip"><b>Spark master</b> {{ spark_master }}</span>
+  <span class="chip"><b>Datasets</b> {{ datasets|length }}</span>
+</div>
+
+<div class="grid cols-4 mt">
+  <div class="stat">
+    <div class="label">Completed jobs</div>
+    <div class="value">{{ counts.completed }}</div>
+    <div class="hint">{{ counts.running }} running &middot; {{ counts.queued }} queued</div>
+  </div>
+  <div class="stat">
+    <div class="label">Failed jobs</div>
+    <div class="value">{{ counts.failed }}</div>
+    <div class="hint">Failure reason kept in the job log</div>
+  </div>
+  <div class="stat">
+    <div class="label">Datasets</div>
+    <div class="value">{{ datasets|length }}</div>
+    <div class="hint">{{ datasets|selectattr('stage', 'equalto', 'prepared')|list|length }} prepared</div>
+  </div>
+  <div class="stat">
+    <div class="label">Largest dataset</div>
+    <div class="value">{{ human_bytes((datasets|map(attribute='size_bytes')|max) if datasets else 0) }}</div>
+    <div class="hint">Stored in object storage</div>
+  </div>
+</div>
+
+<div class="card mt">
+  <h2 class="mb0">Upload a dataset</h2>
+  <p class="small muted">CSV, JSON or Parquet. Validation runs before the file is stored, and profiling starts automatically.</p>
+  <form method="post" action="{{ url_for('upload_dataset') }}" enctype="multipart/form-data">
+    <div class="row">
+      <div>
+        <label for="file">File</label>
+        <input type="file" id="file" name="file" accept=".csv,.json,.jsonl,.ndjson,.parquet" required>
+      </div>
+      <div>
+        <label for="name">Dataset name (optional)</label>
+        <input type="text" id="name" name="name" placeholder="Online Retail II">
+      </div>
+      <div style="flex: 0 0 auto;">
+        <button type="submit">Upload and profile</button>
+      </div>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <h2 class="mb0">Datasets</h2>
+  {% if datasets %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th><th>Stage</th><th>Format</th>
+          <th class="num">Rows</th><th class="num">Columns</th><th class="num">Size</th>
+          <th>Created</th><th></th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for dataset in datasets %}
+        <tr>
+          <td><a href="{{ url_for('dataset_detail', dataset_id=dataset.id) }}">{{ dataset.name }}</a></td>
+          <td><span class="badge {{ dataset.stage }}">{{ dataset.stage }}</span></td>
+          <td>{{ dataset.fmt }}</td>
+          <td class="num">{{ num(dataset.rows) }}</td>
+          <td class="num">{{ num(dataset.cols) }}</td>
+          <td class="num">{{ human_bytes(dataset.size_bytes) }}</td>
+          <td class="small muted">{{ dataset.created_at }}</td>
+          <td class="right"><a class="small" href="{{ url_for('dataset_detail', dataset_id=dataset.id) }}">open</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <p class="muted small">No datasets yet. Upload the retail dataset to get started.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2 class="mb0">Recent jobs</h2>
+  {% if jobs %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Job</th><th>Type</th><th>State</th><th class="num">Duration</th><th>Submitted</th><th></th></tr>
+      </thead>
+      <tbody>
+      {% for job in jobs %}
+        <tr>
+          <td><code>{{ job.id }}</code></td>
+          <td>{{ job.job_type }}</td>
+          <td>{{ badge(job.state) }}</td>
+          <td class="num">{{ '%.1fs'|format(job.duration_s) if job.duration_s else '-' }}</td>
+          <td class="small muted">{{ job.submitted_at }}</td>
+          <td class="right"><a class="small" href="{{ url_for('job_detail', job_id=job.id) }}">details</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <p class="muted small">No jobs yet.</p>
+  {% endif %}
+</div>
+
+{% endblock %}
