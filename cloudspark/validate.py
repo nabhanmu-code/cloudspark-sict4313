@@ -1,4 +1,9 @@
-"""Upload validation."""
+"""Upload validation.
+
+Runs in the web process before a dataset is accepted: it checks the extension
+and size, parses a bounded sample with pandas and reports the basic file
+information the assignment asks the service to show right after upload.
+"""
 
 from __future__ import annotations
 
@@ -62,42 +67,78 @@ def validate(path: Path, filename: str, max_mb: int) -> dict[str, Any]:
     return info
 
 
+
 def _inspect_csv(path: Path) -> dict[str, Any]:
-    with path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
+    # Detect the CSV delimiter from a bounded sample.
+    with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as handle:
         sample = handle.read(SAMPLE_BYTES)
+
     if not sample.strip():
         raise ValidationError("the CSV file has no rows")
-    lines = sample.splitlines()
+
     try:
-        dialect = csv.Sniffer().sniff("\n".join(lines[:20]), delimiters=",;\t|")
+        dialect = csv.Sniffer().sniff(
+            sample[:100_000],
+            delimiters=",;\t|"
+        )
         delimiter = dialect.delimiter
     except csv.Error:
         delimiter = ","
-    reader = csv.reader(lines, delimiter=delimiter)
-    try:
-        header = next(reader)
-    except StopIteration as exc:
-        raise ValidationError("the CSV file has no header row") from exc
-    if not header or not any(cell.strip() for cell in header):
-        raise ValidationError("the CSV file has no header row")
+
     sample_rows = []
-    for row in reader:
-        if len(sample_rows) >= 5:
-            break
-        sample_rows.append(dict(zip(header, row)))
-    if not sample_rows:
+    row_count = 0
+
+    # Read the complete file to validate every record.
+    try:
+        with path.open(
+            "r",
+            encoding="utf-8-sig",
+            errors="replace",
+            newline=""
+        ) as handle:
+            reader = csv.reader(handle, delimiter=delimiter, strict=True)
+
+            try:
+                header = next(reader)
+            except StopIteration as exc:
+                raise ValidationError("the CSV file has no header row") from exc
+
+            if not header or not any(cell.strip() for cell in header):
+                raise ValidationError("the CSV file has no header row")
+
+            expected_columns = len(header)
+
+            for row in reader:
+                # Ignore completely empty lines.
+                if not row:
+                    continue
+
+                if len(row) != expected_columns:
+                    raise ValidationError(
+                        f"invalid CSV row near line {reader.line_num}: "
+                        f"expected {expected_columns} columns, found {len(row)}"
+                    )
+
+                row_count += 1
+
+                if len(sample_rows) < 5:
+                    sample_rows.append(dict(zip(header, row)))
+
+    except csv.Error as exc:
+        raise ValidationError(
+            f"invalid CSV syntax near line {reader.line_num}: {exc}"
+        ) from exc
+
+    if row_count == 0:
         raise ValidationError("the CSV file has a header but no data rows")
 
-    # row estimate from the average line length of the sampled block
-    full_size = path.stat().st_size
-    average_line = max(len(sample) / max(len(lines), 1), 1)
-    estimate = int(full_size / average_line) - 1 if full_size > len(sample) else len(lines) - 1
     return {
         "columns": header,
         "sample_rows": sample_rows,
-        "rows_estimate": max(estimate, 0),
+        "rows_estimate": row_count,
         "delimiter": delimiter,
     }
+
 
 
 def _inspect_json(path: Path) -> dict[str, Any]:

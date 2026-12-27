@@ -1,9 +1,14 @@
-"""Smoke tests that do not need a Spark cluster."""
+"""Smoke tests that do not need a Spark cluster.
+
+They cover upload validation, the registry, and the preparation operation list.
+Run with:  python -m pytest tests/ -q      (or: python tests/test_smoke.py)
+"""
 
 from __future__ import annotations
 
 import sys
 import tempfile
+import pytest
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -76,3 +81,50 @@ if __name__ == "__main__":
         if name.startswith("test_") and callable(function):
             function()
             print(f"ok  {name}")
+
+
+def test_validate_rejects_csv_row_with_missing_column():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "missing.csv"
+        path.write_text("Name,Age,Country\nAli,20,Palestine\nOmar,25\n")
+
+        with pytest.raises(ValidationError, match="expected 3 columns"):
+            validate(path, "missing.csv", 10)
+
+
+def test_validate_rejects_csv_row_with_extra_column():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "extra.csv"
+        path.write_text("Name,Age,Country\nAli,20,Palestine\nOmar,25,Jordan,Extra\n")
+
+        with pytest.raises(ValidationError, match="expected 3 columns"):
+            validate(path, "extra.csv", 10)
+
+
+def test_validate_accepts_csv_with_quoted_commas():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "quoted.csv"
+        path.write_text(
+            'Name,Age,Country\n'
+            '"Ali, Ahmed",20,Palestine\n'
+            'Omar,25,Jordan\n'
+        )
+
+        info = validate(path, "quoted.csv", 10)
+
+        assert info["rows_estimate"] == 2
+        assert info["sample_rows"][0]["Name"] == "Ali, Ahmed"
+
+
+def test_validate_rejects_invalid_row_after_sample_limit():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "late_error.csv"
+
+        with path.open("w", encoding="utf-8", newline="") as handle:
+            handle.write("Name,Age\n")
+            for _ in range(600_000):
+                handle.write("Ali,20\n")
+            handle.write("Omar\n")
+
+        with pytest.raises(ValidationError, match="expected 2 columns"):
+            validate(path, "late_error.csv", 10)
